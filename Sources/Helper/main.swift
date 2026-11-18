@@ -50,9 +50,11 @@ func handle(_ client: Int32, listener: Int32) {
     guard poll(&request, 1, 1_000) == 1,
           recv(client, &byte, 1, 0) == 1, byte == 1 else { return }
 
-    let result = power.begin()
+    let result = power.begin {
+        recv(client, &byte, 1, MSG_PEEK) < 0 && errno == EAGAIN && uid == consoleUser()
+    }
     guard result == .started else {
-        if result == .failed { restore(notifying: client) }
+        if result == .failed || result == .stopped { restore(notifying: client) }
         _ = reply(result, to: client)
         return
     }

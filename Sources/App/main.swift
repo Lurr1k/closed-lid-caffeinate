@@ -84,7 +84,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 state = .stopping
                 updateMenu()
             } else {
-                finish("Helper disconnected. Checking sleep recovery.")
+                finish("Helper disconnected. Sleep recovery is automatic.")
             }
         case .stopping, .restoring: break
         }
@@ -138,7 +138,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updateMenu()
         case .stopped: finish("Sleep follows macOS settings.")
         case .busy: finish("Another Closed Lid Caffeinate session is active.")
-        case .alreadyDisabled: finish("Sleep is already disabled by another tool.")
+        case .alreadyDisabled: finish("System sleep is already disabled.")
         case .unauthorized: finish("Only the active Mac user can start a session.")
         case .lowBattery: finish("Plug in or charge above 15% to start.")
         case .tooHot: finish("Let your Mac cool down before starting.")

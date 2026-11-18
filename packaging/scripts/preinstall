@@ -6,7 +6,3 @@ if [ "$3" != / ] || /bin/launchctl print system/local.closed-lid-caffeinate.slee
     echo "Install on the startup disk. Uninstall any existing helper first."
     exit 1
 fi
-if [ -e '/Library/Application Support/Closed Lid Caffeinate/restore-sleep' ]; then
-    echo "Restore sleep using the existing helper before reinstalling."
-    exit 1
-fi

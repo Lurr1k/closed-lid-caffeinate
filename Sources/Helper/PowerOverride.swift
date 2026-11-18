@@ -34,13 +34,15 @@ struct PowerOverride {
         ProcessInfo.processInfo.thermalState == .critical
     }
 
-    func begin() -> SessionSocket.Reply {
+    func begin(whileConnected: () -> Bool) -> SessionSocket.Reply {
         guard lidPresent, let effective = rootProperty("SleepDisabled") as? Bool,
               let configured = configuredSleepDisabled()
         else { return .failed }
         guard !effective, !configured else { return .alreadyDisabled }
         guard batteryAllowsSession else { return .lowBattery }
         guard !isThermallyCritical else { return .tooHot }
+
+        guard whileConnected() else { return .stopped }
 
         // Record responsibility before changing power settings. launchd restarts the
         // helper after a crash, and recovery runs before accepting any new request.
@@ -50,6 +52,7 @@ struct PowerOverride {
         close(fd)
         guard synced, syncMarkerDirectory() else { return .failed }
 
+        guard whileConnected() else { return .stopped }
         guard runPMSet(["disablesleep", "1"]) != nil,
               waitForEffectiveState(true),
               configuredSleepDisabled() == true else { return .failed }
@@ -74,7 +77,8 @@ struct PowerOverride {
 
     private func configuredSleepDisabled() -> Bool? {
         guard let output = runPMSet(["-g"]),
-              output.contains("System-wide power settings:") else { return nil }
+              output.contains("Currently in use:") || output.contains("System-wide power settings:")
+        else { return nil }
         for line in output.split(separator: "\n") {
             let fields = line.split(whereSeparator: \.isWhitespace)
             guard fields.first == "SleepDisabled" else { continue }
@@ -109,23 +113,55 @@ struct PowerOverride {
     }
 
     private func runPMSet(_ arguments: [String]) -> String? {
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-        process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.environment = ["LC_ALL": "C"]
-        do { try process.run() } catch { return nil }
+        var pipeEnds: [Int32] = [-1, -1]
+        guard pipe(&pipeEnds) == 0 else { return nil }
+        let readEnd = FileHandle(fileDescriptor: pipeEnds[0], closeOnDealloc: true)
+        let writeEnd = pipeEnds[1]
+        defer { _ = readEnd }
+
+        let executable = "/usr/bin/pmset"
+        var argv = ([executable] + arguments).map { strdup($0) } + [nil]
+        var environment = [strdup("LC_ALL=C"), nil]
+        defer {
+            argv.forEach { free($0) }
+            environment.forEach { free($0) }
+        }
+
+        // Keep pmset in the launchd job's process group so it cannot outlive
+        // a crash and write the stale override after the replacement rolls it back.
+        var actions: posix_spawn_file_actions_t?
+        guard posix_spawn_file_actions_init(&actions) == 0 else {
+            close(writeEnd)
+            return nil
+        }
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        guard posix_spawn_file_actions_addclose(&actions, readEnd.fileDescriptor) == 0,
+              posix_spawn_file_actions_adddup2(&actions, writeEnd, STDOUT_FILENO) == 0,
+              posix_spawn_file_actions_addclose(&actions, writeEnd) == 0,
+              posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) == 0
+        else {
+            close(writeEnd)
+            return nil
+        }
+
+        var child: pid_t = 0
+        let spawned = posix_spawn(&child, executable, &actions, nil, &argv, &environment)
+        close(writeEnd)
+        guard spawned == 0 else { return nil }
 
         let deadline = ContinuousClock.now + .seconds(5)
-        while process.isRunning && ContinuousClock.now < deadline { usleep(20_000) }
-        if process.isRunning {
-            // Exit under launchd so it kills the whole job process group before recovery.
-            log.error("pmset exceeded its timeout.")
-            exit(EXIT_FAILURE)
+        var status: Int32 = 0
+        while ContinuousClock.now < deadline {
+            let waited = waitpid(child, &status, WNOHANG)
+            if waited == child {
+                guard status == 0 else { return nil }
+                return String(data: readEnd.readDataToEndOfFile(), encoding: .utf8)
+            }
+            if waited < 0, errno != EINTR { break }
+            usleep(20_000)
         }
-        guard process.terminationStatus == 0 else { return nil }
-        return String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)
+        log.error("pmset did not complete. Restarting the helper for recovery.")
+        kill(child, SIGKILL)
+        exit(EXIT_FAILURE)
     }
 }
