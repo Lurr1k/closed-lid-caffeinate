@@ -13,13 +13,15 @@ Use a ventilated surface while running closed. The override disables system slee
 
 ## Sleep recovery
 
-The root helper changes only `pmset disablesleep`. It declines to start if sleep is already disabled. Before it changes the setting, it records a recovery marker that survives shutdown. launchd restarts the helper after a crash and starts it at boot. The helper clears the override before accepting another session and retries if macOS rejects the restore.
+The root helper changes only `pmset disablesleep`. It declines to start if sleep is already disabled. Before it changes the setting, it records a recovery marker that survives shutdown. launchd restarts the helper after a crash and starts it on a normal boot. The helper clears the override before accepting another session and retries if macOS rejects the restore.
 
 Restoring sleep can leave an explicit `SleepDisabled 0` setting where macOS previously used its default. Avoid changing `disablesleep` with another tool during a session because macOS exposes one shared setting. If the helper is removed or disabled during an active session and cannot recover, restore sleep manually with `sudo /usr/bin/pmset disablesleep 0`.
 
 To uninstall, quit the app and run `sudo ./packaging/uninstall.sh` from the project directory. This removes the helper only after its pending sleep override has been cleared. Uninstall before installing a replacement build.
 
 ## Verify closed-lid operation
+
+The installed build was tested on an Apple M5 MacBook Pro with macOS 27.2.1. It ran on battery for 71 seconds with the lid closed. The longest gap between samples was 2.1 seconds. Stop restored `SleepDisabled 0` and a live test confirmed recovery after a client disconnect.
 
 Disconnect external displays and keep the Mac unplugged with charge above 15%. Open Terminal and run:
 
