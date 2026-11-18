@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+state='/Library/Application Support/Closed Lid Caffeinate'
+/usr/bin/install -d -o root -g wheel -m 0700 "$state"
+/bin/launchctl enable system/local.closed-lid-caffeinate.sleep
+/bin/launchctl bootstrap system /Library/LaunchDaemons/local.closed-lid-caffeinate.sleep.plist

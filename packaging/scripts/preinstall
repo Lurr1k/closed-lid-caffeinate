@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+# Never replace the executable while it could own an active override.
+if [ "$3" != / ] || /bin/launchctl print system/local.closed-lid-caffeinate.sleep >/dev/null 2>&1; then
+    echo "Install on the startup disk. Uninstall any existing helper first."
+    exit 1
+fi
+if [ -e '/Library/Application Support/Closed Lid Caffeinate/restore-sleep' ]; then
+    echo "Restore sleep using the existing helper before reinstalling."
+    exit 1
+fi
