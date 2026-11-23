@@ -7,7 +7,7 @@ A native macOS menu bar app for keeping local agents and other jobs running with
 1. Run `./build.sh` on macOS with Xcode Command Line Tools. It builds for the Mac's current architecture, targeting macOS 13 or later.
 2. Open `build/Closed Lid Caffeinate.pkg`. macOS Installer asks for administrator approval to install the app and register its root sleep helper. This local build uses ad hoc executable signatures.
 3. Open **Closed Lid Caffeinate** from Applications. Select the moon icon in the menu bar and choose **Keep Awake for 2 Hours** or **Custom Time…**. Custom Time takes whole hours and minutes, with a minimum of one minute. Wait for the filled cup before closing the lid.
-4. Select **Stop Keeping Awake** or quit the app to restore normal sleep. The helper also ends the session when the app disconnects, the console user changes, the selected duration expires, battery charge falls to 15% or below while unplugged, or macOS reports critical thermal state.
+4. Select **Stop Keeping Awake** or quit the app to restore normal sleep. The helper also ends the session when the app disconnects, the console user changes, the selected duration expires, battery charge falls to 15% or below while unplugged, or macOS reports critical thermal state. During a custom session, the helper also restores sleep if the app stops responding for two minutes.
 
 Use a ventilated surface while running closed. The override disables system sleep, including ordinary idle and lid-triggered sleep, for the whole Mac during the session. The app does not hold the display awake or stop other processes.
 

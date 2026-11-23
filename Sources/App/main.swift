@@ -12,9 +12,12 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var source: DispatchSourceRead?
     private var connection: Int32?
     private var timeout: DispatchWorkItem?
+    private var heartbeat: DispatchSourceTimer?
+    private var activity: NSObjectProtocol?
+    private var choosingCustomTime = false
 
     private enum State {
-        case off, starting(UInt32), on(Date), stopping, restoring
+        case off, starting(customMinutes: UInt32?), on(ContinuousClock.Instant), stopping, restoring
     }
 
     private var state = State.off
@@ -56,8 +59,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .off:
             status.title = message
             toggle.title = "Keep Awake for 2 Hours"
-            toggle.isEnabled = true
-            customTime.isEnabled = true
+            toggle.isEnabled = !choosingCustomTime
+            customTime.isEnabled = !choosingCustomTime
             symbol = "moon.zzz"
         case .starting:
             status.title = "Starting…"
@@ -65,8 +68,10 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             toggle.isEnabled = true
             symbol = "cup.and.saucer"
         case .on(let deadline):
-            if !Calendar.current.isDateInToday(deadline) { formatter.dateStyle = .medium }
-            status.title = "Lid-closed sleep off until \(formatter.string(from: deadline))"
+            let (seconds, attoseconds) = (deadline - ContinuousClock.now).components
+            let end = Date().addingTimeInterval(Double(seconds) + Double(attoseconds) / 1e18)
+            if !Calendar.current.isDateInToday(end) { formatter.dateStyle = .medium }
+            status.title = "Lid-closed sleep off until \(formatter.string(from: end))"
             toggle.title = "Stop Keeping Awake"
             toggle.isEnabled = true
             symbol = "cup.and.saucer.fill"
@@ -84,11 +89,13 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleSession() {
         switch state {
-        case .off: start(customMinutes: nil)
+        case .off:
+            if !choosingCustomTime { start(customMinutes: nil) }
         case .starting, .on:
             guard let connection else { return }
             if SessionSocket.sendByte(0, to: connection) {
                 state = .stopping
+                stopHeartbeat()
                 updateMenu()
             } else {
                 finish("Helper disconnected. Sleep recovery is automatic.")
@@ -98,7 +105,13 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func chooseCustomTime() {
-        guard case .off = state else { return }
+        guard case .off = state, !choosingCustomTime else { return }
+        choosingCustomTime = true
+        updateMenu()
+        defer {
+            choosingCustomTime = false
+            updateMenu()
+        }
         let alert = NSAlert()
         alert.messageText = "Keep Awake for a Custom Time"
         alert.informativeText = "Enter hours and minutes. The Mac will resume normal sleep when the timer ends."
@@ -122,8 +135,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
 
         while alert.runModal() == .alertFirstButtonReturn {
-            let hoursText = hours.stringValue.trimmingCharacters(in: .whitespaces)
-            let minutesText = minutes.stringValue.trimmingCharacters(in: .whitespaces)
+            let hoursText = hours.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let minutesText = minutes.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if let hourCount = UInt32(hoursText.isEmpty ? "0" : hoursText),
                let minuteCount = UInt32(minutesText.isEmpty ? "0" : minutesText),
                minuteCount < 60,
@@ -138,6 +151,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func start(customMinutes: UInt32?) {
+        guard case .off = state, connection == nil else { return }
         guard let fd = SessionSocket.connectToHelper() else {
             finish("Helper unavailable. Install from the app package.")
             return
@@ -148,7 +162,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         connection = fd
-        state = .starting(customMinutes ?? SessionSocket.defaultMinutes)
+        state = .starting(customMinutes: customMinutes)
         updateMenu()
 
         let reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
@@ -165,9 +179,14 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func readReply(_ fd: Int32) {
+        guard fd == connection else { return }
         var byte: UInt8 = 0
         let size = recv(fd, &byte, 1, 0)
         if size < 0 && (errno == EAGAIN || errno == EINTR) { return }
+        if size == 0, case .starting(.some) = state {
+            finish("Could not start Custom Time. Check that the helper is up to date.")
+            return
+        }
         guard size == 1, let reply = SessionSocket.Reply(rawValue: byte) else {
             finish("Helper disconnected. Sleep recovery is automatic.")
             return
@@ -176,11 +195,14 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timeout = nil
         switch reply {
         case .started:
-            if case .starting(let minutes) = state {
-                state = .on(Date().addingTimeInterval(TimeInterval(minutes) * 60))
+            if case .starting(let customMinutes) = state {
+                let minutes = customMinutes ?? SessionSocket.defaultMinutes
+                state = .on(ContinuousClock.now + .seconds(Int64(minutes) * 60))
+                if customMinutes != nil { startHeartbeat(fd) }
             }
             updateMenu()
         case .restoring:
+            stopHeartbeat()
             state = .restoring
             updateMenu()
         case .stopped: finish("Sleep follows macOS settings.")
@@ -193,6 +215,29 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func startHeartbeat(_ fd: Int32) {
+        let interval = DispatchTimeInterval.seconds(SessionSocket.heartbeatInterval)
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .seconds(1))
+        timer.setEventHandler { [weak self] in
+            if !SessionSocket.sendByte(SessionSocket.heartbeat, to: fd) {
+                self?.finish("Helper disconnected. Sleep recovery is automatic.")
+            }
+        }
+        activity = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep, reason: "Maintain the custom keep-awake session."
+        )
+        heartbeat = timer
+        timer.resume()
+    }
+
+    private func stopHeartbeat() {
+        heartbeat?.cancel()
+        heartbeat = nil
+        if let activity { ProcessInfo.processInfo.endActivity(activity) }
+        activity = nil
+    }
+
     private func finish(_ message: String) {
         disconnect()
         self.message = message
@@ -201,6 +246,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func disconnect() {
+        stopHeartbeat()
         timeout?.cancel()
         timeout = nil
         if let connection { shutdown(connection, SHUT_RDWR) }

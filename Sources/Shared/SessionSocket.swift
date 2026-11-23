@@ -6,6 +6,14 @@ enum SessionSocket {
     static let defaultMinutes: UInt32 = 120
     static let startDefault: UInt8 = 1
     static let startCustom: UInt8 = 2
+    static let heartbeat: UInt8 = 3
+    static let heartbeatInterval = 30
+    static let heartbeatTimeout = 120
+
+    struct StartRequest {
+        let minutes: UInt32
+        let requiresHeartbeat: Bool
+    }
 
     enum Reply: UInt8 {
         case started = 1, stopped, busy, alreadyDisabled, failed, restoring, unauthorized
@@ -62,29 +70,35 @@ enum SessionSocket {
         return request.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, 0) == $0.count }
     }
 
-    static func receiveStart(from fd: Int32) -> UInt32? {
+    static func receiveStart(from fd: Int32) -> StartRequest? {
         let deadline = ContinuousClock.now + .seconds(1)
         var request = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
         var minutes: UInt32 = 0
         for index in 0...4 {
             var byte: UInt8 = 0
             while true {
-                guard ContinuousClock.now < deadline else { return nil }
-                let ready = poll(&request, 1, 1_000)
+                let remaining = deadline - ContinuousClock.now
+                guard remaining > .zero else { return nil }
+                let (seconds, attoseconds) = remaining.components
+                let milliseconds = seconds * 1_000 + attoseconds / 1_000_000_000_000_000
+                let ready = poll(&request, 1, Int32(milliseconds + 1))
                 if ready < 0, errno == EINTR { continue }
-                guard ready == 1 else { return nil }
+                guard ready == 1, ContinuousClock.now < deadline else { return nil }
                 let received = recv(fd, &byte, 1, 0)
                 if received < 0, errno == EINTR || errno == EAGAIN { continue }
                 guard received == 1 else { return nil }
                 break
             }
             if index == 0 {
-                if byte == startDefault { return defaultMinutes }
+                if byte == startDefault {
+                    return StartRequest(minutes: defaultMinutes, requiresHeartbeat: false)
+                }
                 guard byte == startCustom else { return nil }
             } else {
                 minutes = (minutes << 8) | UInt32(byte)
             }
         }
-        return minutes > 0 ? minutes : nil
+        guard minutes > 0 else { return nil }
+        return StartRequest(minutes: minutes, requiresHeartbeat: true)
     }
 }

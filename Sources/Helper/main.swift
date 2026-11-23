@@ -22,6 +22,13 @@ func consoleUser() -> uid_t? {
     return info.st_uid
 }
 
+func consolePeer(_ client: Int32) -> uid_t? {
+    var uid: uid_t = 0
+    var gid: gid_t = 0
+    guard getpeereid(client, &uid, &gid) == 0, uid == consoleUser() else { return nil }
+    return uid
+}
+
 func acceptClient(_ listener: Int32) -> Int32 {
     let client = accept(listener, nil, nil)
     guard client >= 0 else { return -1 }
@@ -36,16 +43,14 @@ func acceptClient(_ listener: Int32) -> Int32 {
 
 func handle(_ client: Int32, listener: Int32) {
     defer { close(client) }
-    var uid: uid_t = 0
-    var gid: gid_t = 0
-    guard getpeereid(client, &uid, &gid) == 0, uid == consoleUser() else {
+    guard let uid = consolePeer(client) else {
         _ = reply(.unauthorized, to: client)
         return
     }
 
     // Require a live request before making a system change. Disconnect or
-    // any later byte ends the lease, including when macOS tears down the app.
-    guard let minutes = SessionSocket.receiveStart(from: client) else { return }
+    // Stop end the lease. Custom requests also need periodic liveness updates.
+    guard let request = SessionSocket.receiveStart(from: client) else { return }
 
     let result = power.begin {
         var byte: UInt8 = 0
@@ -57,7 +62,8 @@ func handle(_ client: Int32, listener: Int32) {
         return
     }
 
-    let deadline = ContinuousClock.now + .seconds(Int64(minutes) * 60)
+    let deadline = ContinuousClock.now + .seconds(Int64(request.minutes) * 60)
+    var heartbeatDeadline = ContinuousClock.now + .seconds(SessionSocket.heartbeatTimeout)
     var nextPowerCheck = ContinuousClock.now + .seconds(5)
     if reply(.started, to: client) {
         var watched = [
@@ -65,17 +71,24 @@ func handle(_ client: Int32, listener: Int32) {
             pollfd(fd: listener, events: Int16(POLLIN), revents: 0),
         ]
         while ContinuousClock.now < deadline, uid == consoleUser() {
+            if request.requiresHeartbeat, ContinuousClock.now >= heartbeatDeadline { break }
             if ContinuousClock.now >= nextPowerCheck {
                 guard power.batteryAllowsSession, !power.isThermallyCritical else { break }
                 nextPowerCheck = ContinuousClock.now + .seconds(5)
             }
             let ready = poll(&watched, nfds_t(watched.count), 1_000)
             if ready < 0, errno == EINTR { continue }
-            if ready < 0 || watched[0].revents != 0 { break }
+            if ready < 0 { break }
+            if watched[0].revents != 0 {
+                var byte: UInt8 = 0
+                guard request.requiresHeartbeat, ContinuousClock.now < heartbeatDeadline,
+                      recv(client, &byte, 1, 0) == 1, byte == SessionSocket.heartbeat else { break }
+                heartbeatDeadline = ContinuousClock.now + .seconds(SessionSocket.heartbeatTimeout)
+            }
             if watched[1].revents != 0 {
                 let other = acceptClient(listener)
                 if other >= 0 {
-                    _ = reply(.busy, to: other)
+                    _ = reply(consolePeer(other) == nil ? .unauthorized : .busy, to: other)
                     close(other)
                 }
             }
