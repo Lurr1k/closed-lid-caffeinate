@@ -17,5 +17,5 @@ xcrun swiftc -O -target "$arch-apple-macosx13.0" Sources/Shared/*.swift Sources/
 codesign --force --sign - "$app"
 codesign --force --sign - "$helper"
 pkgbuild --root "$root" --scripts packaging/scripts --ownership recommended \
-    --identifier local.closed-lid-caffeinate.pkg --version 1.0 --install-location / \
+    --identifier local.closed-lid-caffeinate.pkg --version 1.1 --install-location / \
     'build/Closed Lid Caffeinate.pkg'

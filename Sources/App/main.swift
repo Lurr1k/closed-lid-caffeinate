@@ -7,12 +7,14 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private let status = NSMenuItem()
     private let toggle = NSMenuItem()
+    private let customTime = NSMenuItem(title: "Custom Time…", action: #selector(chooseCustomTime),
+                                        keyEquivalent: "")
     private var source: DispatchSourceRead?
     private var connection: Int32?
     private var timeout: DispatchWorkItem?
 
     private enum State {
-        case off, starting, on(Date), stopping, restoring
+        case off, starting(UInt32), on(Date), stopping, restoring
     }
 
     private var state = State.off
@@ -26,6 +28,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         toggle.target = self
         toggle.action = #selector(toggleSession)
         menu.addItem(toggle)
+        customTime.target = self
+        menu.addItem(customTime)
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit Closed Lid Caffeinate", action: #selector(NSApplication.terminate(_:)),
                               keyEquivalent: "q")
@@ -47,11 +51,13 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let formatter = DateFormatter()
         formatter.timeStyle = .short
         let symbol: String
+        customTime.isEnabled = false
         switch state {
         case .off:
             status.title = message
             toggle.title = "Keep Awake for 2 Hours"
             toggle.isEnabled = true
+            customTime.isEnabled = true
             symbol = "moon.zzz"
         case .starting:
             status.title = "Starting…"
@@ -59,6 +65,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             toggle.isEnabled = true
             symbol = "cup.and.saucer"
         case .on(let deadline):
+            if !Calendar.current.isDateInToday(deadline) { formatter.dateStyle = .medium }
             status.title = "Lid-closed sleep off until \(formatter.string(from: deadline))"
             toggle.title = "Stop Keeping Awake"
             toggle.isEnabled = true
@@ -77,7 +84,7 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleSession() {
         switch state {
-        case .off: start()
+        case .off: start(customMinutes: nil)
         case .starting, .on:
             guard let connection else { return }
             if SessionSocket.sendByte(0, to: connection) {
@@ -90,18 +97,58 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func start() {
+    @objc private func chooseCustomTime() {
+        guard case .off = state else { return }
+        let alert = NSAlert()
+        alert.messageText = "Keep Awake for a Custom Time"
+        alert.informativeText = "Enter hours and minutes. The Mac will resume normal sleep when the timer ends."
+        alert.addButton(withTitle: "Start")
+        alert.addButton(withTitle: "Cancel")
+
+        let hours = NSTextField(string: "0")
+        let minutes = NSTextField(string: "30")
+        hours.setAccessibilityLabel("Hours")
+        minutes.setAccessibilityLabel("Minutes")
+        let fields = NSGridView(views: [
+            [NSTextField(labelWithString: "Hours"), hours],
+            [NSTextField(labelWithString: "Minutes"), minutes],
+        ])
+        fields.rowSpacing = 8
+        hours.widthAnchor.constraint(greaterThanOrEqualToConstant: 90).isActive = true
+        hours.nextKeyView = minutes
+        fields.frame.size = fields.fittingSize
+        alert.accessoryView = fields
+        alert.window.initialFirstResponder = hours
+        NSApp.activate(ignoringOtherApps: true)
+
+        while alert.runModal() == .alertFirstButtonReturn {
+            let hoursText = hours.stringValue.trimmingCharacters(in: .whitespaces)
+            let minutesText = minutes.stringValue.trimmingCharacters(in: .whitespaces)
+            if let hourCount = UInt32(hoursText.isEmpty ? "0" : hoursText),
+               let minuteCount = UInt32(minutesText.isEmpty ? "0" : minutesText),
+               minuteCount < 60,
+               let total = UInt32(exactly: UInt64(hourCount) * 60 + UInt64(minuteCount)),
+               total > 0 {
+                start(customMinutes: total)
+                return
+            }
+            alert.informativeText = "Enter whole hours and 0–59 minutes. The total must fit between 1 and 4,294,967,295 minutes."
+            alert.window.makeFirstResponder(hours)
+        }
+    }
+
+    private func start(customMinutes: UInt32?) {
         guard let fd = SessionSocket.connectToHelper() else {
             finish("Helper unavailable. Install from the app package.")
             return
         }
-        guard SessionSocket.sendByte(1, to: fd) else {
+        guard SessionSocket.sendStart(minutes: customMinutes, to: fd) else {
             close(fd)
             finish("Could not start a session. Try again.")
             return
         }
         connection = fd
-        state = .starting
+        state = .starting(customMinutes ?? SessionSocket.defaultMinutes)
         updateMenu()
 
         let reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
@@ -129,8 +176,8 @@ final class MenuController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timeout = nil
         switch reply {
         case .started:
-            if case .starting = state {
-                state = .on(Date().addingTimeInterval(TimeInterval(SessionSocket.minutes * 60)))
+            if case .starting(let minutes) = state {
+                state = .on(Date().addingTimeInterval(TimeInterval(minutes) * 60))
             }
             updateMenu()
         case .restoring:

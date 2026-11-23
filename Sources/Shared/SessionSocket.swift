@@ -3,7 +3,9 @@ import Darwin
 enum SessionSocket {
     static let label = "local.closed-lid-caffeinate.sleep"
     static let path = "/var/run/\(label).sock"
-    static let minutes = 120
+    static let defaultMinutes: UInt32 = 120
+    static let startDefault: UInt8 = 1
+    static let startCustom: UInt8 = 2
 
     enum Reply: UInt8 {
         case started = 1, stopped, busy, alreadyDisabled, failed, restoring, unauthorized
@@ -49,5 +51,40 @@ enum SessionSocket {
     static func sendByte(_ byte: UInt8, to fd: Int32) -> Bool {
         var byte = byte
         return send(fd, &byte, 1, 0) == 1
+    }
+
+    static func sendStart(minutes: UInt32?, to fd: Int32) -> Bool {
+        guard let minutes else { return sendByte(startDefault, to: fd) }
+        // Custom starts carry four bytes of unsigned minutes in network byte order.
+        let request = [startCustom] + (0..<4).reversed().map {
+            UInt8(truncatingIfNeeded: minutes >> ($0 * 8))
+        }
+        return request.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, 0) == $0.count }
+    }
+
+    static func receiveStart(from fd: Int32) -> UInt32? {
+        let deadline = ContinuousClock.now + .seconds(1)
+        var request = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        var minutes: UInt32 = 0
+        for index in 0...4 {
+            var byte: UInt8 = 0
+            while true {
+                guard ContinuousClock.now < deadline else { return nil }
+                let ready = poll(&request, 1, 1_000)
+                if ready < 0, errno == EINTR { continue }
+                guard ready == 1 else { return nil }
+                let received = recv(fd, &byte, 1, 0)
+                if received < 0, errno == EINTR || errno == EAGAIN { continue }
+                guard received == 1 else { return nil }
+                break
+            }
+            if index == 0 {
+                if byte == startDefault { return defaultMinutes }
+                guard byte == startCustom else { return nil }
+            } else {
+                minutes = (minutes << 8) | UInt32(byte)
+            }
+        }
+        return minutes > 0 ? minutes : nil
     }
 }

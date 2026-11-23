@@ -45,13 +45,11 @@ func handle(_ client: Int32, listener: Int32) {
 
     // Require a live request before making a system change. Disconnect or
     // any later byte ends the lease, including when macOS tears down the app.
-    var request = pollfd(fd: client, events: Int16(POLLIN), revents: 0)
-    var byte: UInt8 = 0
-    guard poll(&request, 1, 1_000) == 1,
-          recv(client, &byte, 1, 0) == 1, byte == 1 else { return }
+    guard let minutes = SessionSocket.receiveStart(from: client) else { return }
 
     let result = power.begin {
-        recv(client, &byte, 1, MSG_PEEK) < 0 && errno == EAGAIN && uid == consoleUser()
+        var byte: UInt8 = 0
+        return recv(client, &byte, 1, MSG_PEEK) < 0 && errno == EAGAIN && uid == consoleUser()
     }
     guard result == .started else {
         if result == .failed || result == .stopped { restore(notifying: client) }
@@ -59,7 +57,7 @@ func handle(_ client: Int32, listener: Int32) {
         return
     }
 
-    let deadline = ContinuousClock.now + .seconds(SessionSocket.minutes * 60)
+    let deadline = ContinuousClock.now + .seconds(Int64(minutes) * 60)
     var nextPowerCheck = ContinuousClock.now + .seconds(5)
     if reply(.started, to: client) {
         var watched = [
