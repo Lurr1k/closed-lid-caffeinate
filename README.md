@@ -21,7 +21,9 @@ To uninstall, quit the app and run `sudo ./packaging/uninstall.sh` from the proj
 
 ## Verify closed-lid operation
 
-The installed build was tested on an Apple M5 MacBook Pro with macOS 27.2.1. It ran on battery for 71 seconds with the lid closed. The longest gap between samples was 2.1 seconds. Stop restored `SleepDisabled 0` and a live test confirmed recovery after a client disconnect.
+On an Apple M5 MacBook Pro with macOS 27.2.1, v1.0 ran on battery for 71 seconds with the lid closed. The longest gap between samples was 2.1 seconds. Stop restored `SleepDisabled 0`, and a live test confirmed recovery after a client disconnect.
+
+The installed v1.1 helper accepted a 4-hour 15-minute custom session in an open-lid test and restored `SleepDisabled 0` on Stop. Isolated launchd tests covered custom expiry, stalled clients, and helper restart.
 
 Disconnect external displays and keep the Mac unplugged with charge above 15%. Open Terminal and run:
 
