@@ -1,4 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#7c3aed"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="600" fill="#ffffff">CL</text>
+  <rect width="64" height="64" rx="14" fill="#d9b991"/>
+  <!-- monitor -->
+  <rect x="9" y="11" width="46" height="32" rx="4" fill="#fbf3e6"/>
+  <rect x="12" y="14" width="40" height="26" rx="2" fill="#4a2f21"/>
+  <rect x="28" y="43" width="8" height="5" fill="#fbf3e6"/>
+  <rect x="20" y="48" width="24" height="4" rx="2" fill="#fbf3e6"/>
+  <!-- steam -->
+  <g fill="none" stroke="#e9d3b4" stroke-width="1.6" stroke-linecap="round">
+    <path d="M29.5 22 c-1.5 -1.5 1.5 -2.5 0 -4.5"/>
+    <path d="M33.5 22 c-1.5 -1.5 1.5 -2.5 0 -4.5"/>
+  </g>
+  <!-- cup -->
+  <path d="M38 27 h1.5 a3 3 0 0 1 0 6 H37.5" fill="none" stroke="#f3e2c7" stroke-width="1.8"/>
+  <path d="M24 24.5 h15 l-1.4 9.5 a2 2 0 0 1 -2 1.7 h-8.2 a2 2 0 0 1 -2 -1.7 z" fill="#f3e2c7"/>
+  <rect x="21.5" y="36.2" width="20" height="1.6" rx="0.8" fill="#c99a6b"/>
 </svg>
